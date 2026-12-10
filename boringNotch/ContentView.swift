@@ -883,24 +883,20 @@ extension ContentView {
                 }
             }
         } else {
-            hoverTask = Task {
-                try? await Task.sleep(for: .milliseconds(hoverExitDelayMilliseconds))
-                guard !Task.isCancelled else { return }
+            // Collapse the moment the pointer leaves: while the open panel
+            // lingers it keeps swallowing clicks meant for whatever sits
+            // under it (a search field at the top of a window, say).
+            withAnimation(animationSpring) {
+                isHovering = false
+            }
 
-                await MainActor.run {
-                    withAnimation(animationSpring) {
-                        self.isHovering = false
-                    }
+            // Pointer left — let the notification age out again.
+            notificationManager.resumeDismiss()
 
-                    // Pointer left — let the notification age out again.
-                    self.notificationManager.resumeDismiss()
-
-                    if self.vm.notchState == .open,
-                       !self.vm.isPopoverActive,
-                       !SharingStateManager.shared.preventNotchClose {
-                        self.vm.close()
-                    }
-                }
+            if vm.notchState == .open,
+               !vm.isPopoverActive,
+               !SharingStateManager.shared.preventNotchClose {
+                vm.close()
             }
         }
     }
