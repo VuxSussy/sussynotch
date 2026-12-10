@@ -9,13 +9,13 @@ import AppKit
 import CoreGraphics
 
 extension NSScreen {
+    var isExternalDisplay: Bool {
+        cgDisplayID.map { CGDisplayIsBuiltin($0) == 0 } ?? false
+    }
+
     /// Returns a persistent UUID for this display
     var displayUUID: String? {
-        guard let number = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-            return nil
-        }
-        let displayID = CGDirectDisplayID(number.uint32Value)
-        guard let uuid = CGDisplayCreateUUIDFromDisplayID(displayID) else {
+        guard let displayID = cgDisplayID, let uuid = CGDisplayCreateUUIDFromDisplayID(displayID) else {
             return nil
         }
         let uuidString = CFUUIDCreateString(nil, uuid.takeRetainedValue()) as String

@@ -432,6 +432,7 @@ extension Defaults.Keys {
         default: WindowHeightMode.matchMenuBar
     )
     static let nonNotchHeight = Key<CGFloat>("nonNotchHeight", default: 32)
+    static let closedNotchWidth = Key<CGFloat>("closedNotchWidth", default: 185)
     static let notchHeight = Key<CGFloat>("notchHeight", default: 32)
     // static let openLastTabByDefault = Key<Bool>("openLastTabByDefault", default: false)
     static let showOnLockScreen = Key<Bool>("showOnLockScreen", default: false)
@@ -499,6 +500,10 @@ extension Defaults.Keys {
     // MARK: OSD
     static let osdReplacement = Key<Bool>(PreferenceCompatibility.migratedKeyName("osdReplacement", from: "hudReplacement"), default: false)
     static let inlineOSD = Key<Bool>(PreferenceCompatibility.migratedKeyName("inlineOSD", from: "inlineHUD"), default: false)
+    static let systemOSDDuration = Key<Double>("systemOSDDuration", default: 1.5)
+    static let systemOSDVolumeStep = Key<Double>("systemOSDVolumeStep", default: 6.25)
+    static let systemOSDBrightnessStep = Key<Double>("systemOSDBrightnessStep", default: 6.25)
+    static let missionControlAnimationScale = Key<Double>("missionControlAnimationScale", default: 1)
 
     // MARK: Layout
     /// Swaps the opened notch for a smaller, player-only layout: no tab

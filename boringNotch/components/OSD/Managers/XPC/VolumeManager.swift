@@ -8,6 +8,7 @@
 import AppKit
 import Combine
 import CoreAudio
+import Defaults
 import Foundation
 
 final class VolumeManager: NSObject, ObservableObject {
@@ -19,7 +20,6 @@ final class VolumeManager: NSObject, ObservableObject {
 
     let visibleDuration: TimeInterval = 1.2
 
-    private let step: Float32 = 1.0 / 16.0
     // Fallback software if hardware mute is not supported
     private var previousVolumeBeforeMute: Float32 = 0.2
     private var softwareMuted: Bool = false
@@ -84,6 +84,7 @@ final class VolumeManager: NSObject, ObservableObject {
     }
 
     @MainActor private func adjustInSteps(_ direction: Float32, stepDivisor: Float) {
+        let step = Float32(Defaults[.systemOSDVolumeStep] / 100)
         let delta = step / Float32(max(stepDivisor, 0.25)) * direction
         commit(target: max(0, min(1, rawVolume + delta)))
     }

@@ -46,11 +46,7 @@ struct InlineOSD: View {
                 } else {
                         HStack {
                         DraggableProgressBar(value: $value, onChange: { v in
-                            if type == .volume {
-                                VolumeManager.shared.setAbsolute(Float32(v))
-                            } else if type == .brightness {
-                                BrightnessManager.shared.setAbsolute(value: Float32(v))
-                            }
+                            BoringViewCoordinator.shared.setOSDValue(v, type: type, screenUUID: vm.screenUUID)
                         }, accentColor: accent, compact: true)
                         .frame(maxWidth: .infinity)
                         if type == .volume && value.isZero {

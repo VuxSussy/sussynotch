@@ -9,9 +9,11 @@ import AppKit
 import ApplicationServices
 import Defaults
 import AVFoundation
+import Observation
 
 private let kSystemDefinedEventType = CGEventType(rawValue: 14)!
 
+@Observable
 final class MediaKeyInterceptor {
     static let shared = MediaKeyInterceptor()
 
@@ -27,12 +29,11 @@ final class MediaKeyInterceptor {
 
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
-    private let step: Float = 1.0 / 16.0
     private var audioPlayer: AVAudioPlayer?
 
     private init() {}
 
-    private var isTapActive: Bool {
+    var isTapActive: Bool {
         eventTap != nil && runLoopSource != nil
     }
 
@@ -43,7 +44,9 @@ final class MediaKeyInterceptor {
     }
 
     func ensureAccessibilityAuthorization(promptIfNeeded: Bool = false) async -> Bool {
-        await XPCHelperClient.shared.ensureAccessibilityAuthorization(promptIfNeeded: promptIfNeeded)
+        if AXIsProcessTrusted() { return true }
+        guard promptIfNeeded else { return false }
+        return AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
     }
 
     // MARK: - Event Tap
@@ -55,19 +58,9 @@ final class MediaKeyInterceptor {
             return
         }
 
-        // Only require Accessibility if any selected source uses the built-in controls
-        let needsAccessibility = Defaults[.osdBrightnessSource] == .builtin || Defaults[.osdVolumeSource] == .builtin
-        if needsAccessibility {
-            let authorized = await XPCHelperClient.shared.isAccessibilityAuthorized()
-            if !authorized {
-                if promptIfNeeded {
-                    let granted = await ensureAccessibilityAuthorization(promptIfNeeded: true)
-                    guard granted else { return }
-                } else {
-                    return
-                }
-            }
-        }
+        // Device Control permission must belong to the process that owns the tap.
+        guard await ensureAccessibilityAuthorization(promptIfNeeded: promptIfNeeded),
+              !Task.isCancelled, Defaults[.osdReplacement] else { return }
 
         if let eventTap, isTapActive {
             CGEvent.tapEnable(tap: eventTap, enable: true)
@@ -170,6 +163,10 @@ final class MediaKeyInterceptor {
         }
 
         // Determine which source is selected for this control (brightness/volume/keyboard)
+        guard Defaults[.osdReplacement], !NotchSpaceManager.shared.notchSpace.windows.isEmpty else {
+            return Unmanaged.passUnretained(cgEvent)
+        }
+
         let selectedSource: OSDControlSource = {
             switch keyType {
             case .soundUp, .soundDown, .mute:
@@ -283,6 +280,7 @@ final class MediaKeyInterceptor {
 
     private func handleKeyPress(keyType: NXKeyType, option: Bool, shift: Bool, command: Bool) {
         let stepDivisor: Float = (option && shift) ? 4.0 : 1.0
+        let step = Float(Defaults[.systemOSDBrightnessStep] / 100)
 
         switch keyType {
         case .soundUp:

@@ -56,14 +56,7 @@ struct OpenNotchOSD: View {
     }
 
     func updateSystemValue(_ newVal: CGFloat) {
-        switch type {
-        case .volume:
-            VolumeManager.shared.setAbsolute(Float32(newVal))
-        case .brightness:
-            BrightnessManager.shared.setAbsolute(value: Float32(newVal))
-        default:
-            break
-        }
+        BoringViewCoordinator.shared.setOSDValue(newVal, type: type, screenUUID: vm.screenUUID)
     }
 }
 

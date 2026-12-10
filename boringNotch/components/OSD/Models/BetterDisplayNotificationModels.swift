@@ -7,6 +7,30 @@
 
 import Foundation
 
+enum BetterDisplayControl: String, CaseIterable, Identifiable {
+    case brightness
+    case combinedBrightness
+    case hardwareBrightness
+    case softwareBrightness
+    case hardwareContrast
+    case volume
+
+    static let displaySettings: [Self] = [.combinedBrightness, .hardwareBrightness, .softwareBrightness, .hardwareContrast]
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .brightness: String(localized: "Automatic brightness")
+        case .combinedBrightness: String(localized: "Combined brightness")
+        case .hardwareBrightness: String(localized: "Hardware brightness")
+        case .softwareBrightness: String(localized: "Software brightness")
+        case .hardwareContrast: String(localized: "Hardware contrast")
+        case .volume: String(localized: "Hardware volume")
+        }
+    }
+}
+
 // MARK: - BetterDisplay OSD Notification Data
 // Matches the struct documented at:
 // https://github.com/waydabber/BetterDisplay/wiki/Integration-features,-CLI#osd-notification-dispatch-integration

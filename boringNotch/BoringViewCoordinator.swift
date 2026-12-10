@@ -132,7 +132,6 @@ final class BoringViewCoordinator: ObservableObject {
                         await SystemNotificationManager.shared.start()
                     }
                 } else {
-                    MediaKeyInterceptor.shared.stop()
                     SystemNotificationManager.shared.stop()
                 }
             }
@@ -246,7 +245,10 @@ final class BoringViewCoordinator: ObservableObject {
                 // If we don't have a state for this screen yet, initialize it
                 var state = self.sneakPeekStates[uuid] ?? SneakPeekState(targetScreenUUID: uuid)
 
-                withAnimation(.smooth) {
+                let transitioning = state.show != status || state.type != type
+                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                let animation: Animation? = reduceMotion ? nil : (transitioning ? .smooth(duration: 0.24) : .easeOut(duration: 0.10))
+                withAnimation(animation) {
                     state.show = status
                     state.type = type
                     state.value = value
@@ -257,20 +259,20 @@ final class BoringViewCoordinator: ObservableObject {
                 }
 
                 if status {
-                    self.scheduleSneakPeekHide(for: uuid, duration: duration)
+                    let displayTime = (type == .volume || type == .brightness || type == .backlight || type == .mic)
+                        ? Defaults[.systemOSDDuration] : duration
+                    self.scheduleSneakPeekHide(for: uuid, duration: displayTime)
                 } else {
                     self.sneakPeekTasks[uuid]?.cancel()
                     self.sneakPeekTasks[uuid] = nil
                 }
             }
 
-            if let targetUUID = targetScreenUUID {
-                // Update specific screen
+            let notchScreens = NotchSpaceManager.shared.notchSpace.windows.compactMap { $0.screen?.displayUUID }
+            if let targetUUID = targetScreenUUID, notchScreens.contains(targetUUID) {
                 updateState(for: targetUUID)
             } else {
-                // Update ALL connected screens + the main screen as fallback
-                // We use known screen UUIDs from NSScreen
-                let screens = NSScreen.screens.compactMap { $0.displayUUID }
+                let screens = Set(notchScreens)
                 if screens.isEmpty {
                     // Fallback if no screens detected (unlikely in UI app but safe)
                      if let mainUUID = NSScreen.main?.displayUUID {
@@ -286,6 +288,35 @@ final class BoringViewCoordinator: ObservableObject {
 
         if type == .mic {
             currentMicStatus = value == 1
+        }
+    }
+
+    @MainActor
+    func setOSDValue(_ value: CGFloat, type: SneakContentType, screenUUID: String?) {
+        let provider = BetterDisplayManager.shared
+        let displayID = screenUUID.flatMap { NSScreen.screen(withUUID: $0)?.cgDisplayID }
+        switch type {
+        case .volume:
+            if Defaults[.osdVolumeSource] == .betterDisplay, provider.isBetterDisplayAvailable, let displayID {
+                provider.setSlider(Double(value), for: .volume, displayID: displayID)
+            } else {
+                VolumeManager.shared.setAbsolute(Float32(value))
+            }
+        case .brightness:
+            switch Defaults[.osdBrightnessSource] {
+            case .betterDisplay where BetterDisplayManager.shared.isBetterDisplayAvailable:
+                if let displayID {
+                    provider.setSlider(Double(value), for: .brightness, displayID: displayID)
+                }
+            case .lunar where LunarManager.shared.isLunarAvailable:
+                break
+            default:
+                BrightnessManager.shared.setAbsolute(value: Float32(value))
+            }
+        case .backlight:
+            KeyboardBacklightManager.shared.setAbsolute(value: Float32(value))
+        default:
+            break
         }
     }
 
@@ -366,7 +397,8 @@ final class BoringViewCoordinator: ObservableObject {
             guard let self = self, !Task.isCancelled else { return }
 
             await MainActor.run {
-                withAnimation {
+                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                     // We only want to hide it, not reset everything instantly which might cause glitches
                     if var state = self.sneakPeekStates[screenUUID] {
                          state.show = false
@@ -376,6 +408,7 @@ final class BoringViewCoordinator: ObservableObject {
                          self.sneakPeekStates[screenUUID] = state
                     }
                 }
+                self.sneakPeekTasks[screenUUID] = nil
             }
         }
     }

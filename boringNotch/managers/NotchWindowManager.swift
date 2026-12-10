@@ -9,6 +9,7 @@
 //  glue (shortcuts, onboarding, termination) and forwards to this manager.
 //
 
+import CoreGraphics
 import Defaults
 import SwiftUI
 
@@ -19,18 +20,20 @@ final class NotchWindowManager {
     /// to be mutated in lockstep (a missed mutation leaked observers).
     struct ScreenContext {
         let viewModel: BoringViewModel
-        var window: NSWindow?
+        var window: BoringNotchSkyLightWindow?
         var dragDetector: DragDetector?
     }
 
     private(set) var contexts: [String: ScreenContext] = [:] // UUID -> ScreenContext
-    private(set) var primaryWindow: NSWindow?
+    private(set) var primaryWindow: BoringNotchSkyLightWindow?
     let primaryViewModel: BoringViewModel
     private var primaryDragDetector: DragDetector?
 
     private(set) var isScreenLocked: Bool = false
     private var windowScreenDidChangeObserver: Any?
     private var previousScreens: [NSScreen]?
+    private var missionControlTimer: Timer?
+    private var lastMissionControlSeen: ContinuousClock.Instant?
 
     init(camera: CameraModel) {
         // Migrate saved heights before the initial view model reads notch sizing.
@@ -54,6 +57,7 @@ final class NotchWindowManager {
 
     func screenLocked() {
         isScreenLocked = true
+        updateMissionControlVisibility()
         if !Defaults[.showOnLockScreen] {
             cleanupWindows()
         } else {
@@ -74,10 +78,10 @@ final class NotchWindowManager {
     private func enableSkyLightOnAllWindows() {
         if Defaults[.displayMode] == .allDisplays {
             contexts.values.forEach { context in
-                (context.window as? BoringNotchSkyLightWindow)?.enableSkyLight()
+                context.window?.enableSkyLight()
             }
         } else {
-            (primaryWindow as? BoringNotchSkyLightWindow)?.enableSkyLight()
+            primaryWindow?.enableSkyLight()
         }
     }
 
@@ -88,10 +92,10 @@ final class NotchWindowManager {
             await MainActor.run {
                 if Defaults[.displayMode] == .allDisplays {
                     contexts.values.forEach { context in
-                        (context.window as? BoringNotchSkyLightWindow)?.disableSkyLight()
+                        context.window?.disableSkyLight()
                     }
                 } else {
-                    (primaryWindow as? BoringNotchSkyLightWindow)?.disableSkyLight()
+                    primaryWindow?.disableSkyLight()
                 }
             }
         }
@@ -129,7 +133,7 @@ final class NotchWindowManager {
         BoringViewCoordinator.shared.applyOSDSources()
     }
 
-    private func createBoringNotchWindow(for screen: NSScreen, with viewModel: BoringViewModel) -> NSWindow {
+    private func createBoringNotchWindow(for screen: NSScreen, with viewModel: BoringViewModel) -> BoringNotchSkyLightWindow {
         let rect = NSRect(x: 0, y: 0, width: windowSize.width, height: windowSize.height)
         let styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel, .utilityWindow, .hudWindow]
 
@@ -142,11 +146,9 @@ final class NotchWindowManager {
             window.disableSkyLight()
         }
 
-        window.contentView = NSHostingView(
-            rootView: ContentView()
-                .environmentObject(viewModel)
-        )
+        window.setNotchContent(NSHostingView(rootView: ContentView().environmentObject(viewModel)))
 
+        positionWindow(window, on: screen)
         window.orderFrontRegardless()
         NotchSpaceManager.shared.notchSpace.windows.insert(window)
 
@@ -167,9 +169,11 @@ final class NotchWindowManager {
         return window
     }
 
-    private func positionWindow(_ window: NSWindow, on screen: NSScreen, changeAlpha: Bool = false) {
+    private func positionWindow(_ window: BoringNotchSkyLightWindow, on screen: NSScreen, changeAlpha: Bool = false) {
+        window.isOnExternalDisplay = screen.isExternalDisplay
+        window.isHiddenForMissionControl = window.isOnExternalDisplay && lastMissionControlSeen != nil
         if changeAlpha {
-            window.alphaValue = 0
+            window.notchAlpha = 0
         }
 
         let screenFrame = screen.frame
@@ -178,7 +182,44 @@ final class NotchWindowManager {
                 x: screenFrame.origin.x + (screenFrame.width / 2) - window.frame.width / 2,
                 y: screenFrame.origin.y + screenFrame.height - window.frame.height
             ))
-        window.alphaValue = 1
+        window.notchAlpha = 1
+    }
+
+    private func updateMissionControlVisibility() {
+        let externalWindows = (contexts.values.compactMap(\.window) + [primaryWindow].compactMap { $0 })
+            .filter(\.isOnExternalDisplay)
+        let now = ContinuousClock.now
+
+        if Defaults[.hideNonNotchedFromMissionControl], !isScreenLocked,
+           externalWindows.contains(where: { $0.notchAlpha > 0 }) {
+            if Self.isMissionControlVisible() {
+                lastMissionControlSeen = now
+            } else if let lastSeen = lastMissionControlSeen,
+                      now - lastSeen >= .milliseconds(250) {
+                lastMissionControlSeen = nil
+            }
+        } else {
+            lastMissionControlSeen = nil
+        }
+
+        // The notch's custom Space stays above Mission Control, even for transient windows.
+        for window in externalWindows {
+            window.isHiddenForMissionControl = lastMissionControlSeen != nil
+        }
+    }
+
+    private static func isMissionControlVisible() -> Bool {
+        // macOS 27 moved the Mission Control surface from Dock to WindowManager.
+        let owner = if #available(macOS 27, *) { "com.apple.WindowManager" } else { "com.apple.dock" }
+        let layer = if #available(macOS 27, *) { 19 } else { 18 }
+        guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: owner).first?.processIdentifier,
+              let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+                as? [[String: Any]] else { return false }
+
+        return windows.contains {
+            $0[kCGWindowOwnerPID as String] as? pid_t == pid
+                && $0[kCGWindowLayer as String] as? Int == layer
+        }
     }
 
     func adjustWindowPosition(changeAlpha: Bool = false) {
@@ -218,9 +259,7 @@ final class NotchWindowManager {
                     let viewModel = contexts[uuid]!.viewModel
                     positionWindow(window, on: screen, changeAlpha: changeAlpha)
 
-                    if viewModel.notchState == .closed {
-                        viewModel.close()
-                    }
+                    viewModel.refreshClosedNotchSize()
                 }
             }
         } else {
@@ -241,7 +280,7 @@ final class NotchWindowManager {
 
             guard let selectedScreen, let selectedUUID = selectedScreen.displayUUID else {
                 if let window = primaryWindow {
-                    window.alphaValue = 0
+                    window.notchAlpha = 0
                 }
                 return
             }
@@ -249,7 +288,7 @@ final class NotchWindowManager {
             coordinator.selectedScreenUUID = selectedUUID
 
             primaryViewModel.screenUUID = selectedScreen.displayUUID
-            primaryViewModel.notchSize = getClosedNotchSize(screenUUID: selectedScreen.displayUUID)
+            primaryViewModel.refreshClosedNotchSize()
 
             if primaryWindow == nil {
                 primaryWindow = createBoringNotchWindow(for: selectedScreen, with: primaryViewModel)
@@ -258,9 +297,6 @@ final class NotchWindowManager {
             if let window = primaryWindow {
                 positionWindow(window, on: selectedScreen, changeAlpha: changeAlpha)
 
-                if primaryViewModel.notchState == .closed {
-                    primaryViewModel.close()
-                }
             }
         }
 
@@ -361,8 +397,8 @@ final class NotchWindowManager {
     }
 
     private func handleDragEntersNotchRegion(onScreen screen: NSScreen) {
-        guard Defaults[.boringShelf] else { return }
-        guard let uuid = screen.displayUUID else { return }
+        guard Defaults[.boringShelf], let uuid = screen.displayUUID,
+              lastMissionControlSeen == nil || !screen.isExternalDisplay else { return }
 
         let coordinator = BoringViewCoordinator.shared
         if Defaults[.displayMode] == .allDisplays, let viewModel = contexts[uuid]?.viewModel {
@@ -393,6 +429,13 @@ final class NotchWindowManager {
 
         setupDragDetectors()
         noteInitialScreens()
+
+        let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateMissionControlVisibility() }
+        }
+        timer.tolerance = 0.025
+        RunLoop.main.add(timer, forMode: .common)
+        missionControlTimer = timer
     }
 
     func togglePopover(_ sender: Any?) {
@@ -404,6 +447,8 @@ final class NotchWindowManager {
     }
 
     func cleanup() {
+        missionControlTimer?.invalidate()
+        missionControlTimer = nil
         cleanupDragDetectors()
         cleanupWindows()
     }

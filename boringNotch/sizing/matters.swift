@@ -175,5 +175,5 @@ enum LegacyNonNotchHeightMigration {
         notchHeight = screen.safeAreaInsets.top > 0 ? Defaults[.notchHeight] : Defaults[.nonNotchHeight]
     }
 
-    return .init(width: notchWidth, height: notchHeight)
+    return .init(width: max(notchWidth, Defaults[.closedNotchWidth]), height: notchHeight)
 }

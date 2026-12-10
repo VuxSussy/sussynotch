@@ -6,6 +6,7 @@
 //
 
 import Cocoa
+import QuartzCore
 import SkyLightWindow
 import Defaults
 import Combine
@@ -33,6 +34,69 @@ extension SkyLightOperator {
 
 class BoringNotchSkyLightWindow: NSPanel {
     private var isSkyLightEnabled: Bool = false
+    private var isFullyHiddenForMissionControl = false
+    private var missionControlAnimationID: UUID?
+    private weak var notchContentView: NSView?
+
+    var isOnExternalDisplay = false
+    var notchAlpha: CGFloat = 1 {
+        didSet { updateNotchVisibility() }
+    }
+    var isHiddenForMissionControl = false {
+        didSet {
+            guard oldValue != isHiddenForMissionControl else { return }
+            updateMissionControlVisibility()
+        }
+    }
+
+    func setNotchContent(_ view: NSView) {
+        guard let container = contentView else { return }
+        container.clipsToBounds = true
+        container.wantsLayer = true
+        view.frame = container.bounds
+        view.autoresizingMask = [.width, .height]
+        container.addSubview(view)
+        notchContentView = view
+    }
+
+    private func updateMissionControlVisibility() {
+        guard let notchContentView else { return }
+        let hidden = isHiddenForMissionControl
+        let animationID = UUID()
+        missionControlAnimationID = animationID
+        ignoresMouseEvents = true
+
+        let distance = min(notchContentView.bounds.height, notchContentView.fittingSize.height + shadowPadding)
+        let aboveScreen = NSPoint(x: 0, y: distance)
+
+        if !hidden {
+            if isFullyHiddenForMissionControl {
+                notchContentView.setFrameOrigin(aboveScreen)
+            }
+            isFullyHiddenForMissionControl = false
+            updateNotchVisibility()
+        }
+
+        let shouldAnimate = isVisible && notchAlpha > 0
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+
+        // Move the host view without changing the SwiftUI layout that drives mouse hover.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = shouldAnimate ? (hidden ? 0.20 : 0.26) * Defaults[.missionControlAnimationScale] : 0
+            context.timingFunction = CAMediaTimingFunction(name: hidden ? .easeIn : .easeOut)
+            notchContentView.animator().setFrameOrigin(hidden ? aboveScreen : .zero)
+        } completionHandler: { [weak self] in
+            guard let self, self.missionControlAnimationID == animationID else { return }
+            self.isFullyHiddenForMissionControl = hidden
+            self.ignoresMouseEvents = hidden
+            self.updateNotchVisibility()
+        }
+    }
+
+    private func updateNotchVisibility() {
+        alphaValue = isFullyHiddenForMissionControl ? 0 : notchAlpha
+    }
+
 
     override init(
         contentRect: NSRect,
@@ -65,7 +129,7 @@ class BoringNotchSkyLightWindow: NSPanel {
         // Force dark appearance regardless of system setting
         appearance = NSAppearance(named: .darkAqua)
 
-        updateCollectionBehavior()
+        collectionBehavior = [.fullScreenAuxiliary, .stationary, .canJoinAllSpaces, .ignoresCycle]
 
         // Apply initial sharing type setting
         updateSharingType()
@@ -79,40 +143,11 @@ class BoringNotchSkyLightWindow: NSPanel {
             }
             .store(in: &observers)
 
-        Defaults.publisher(.hideNonNotchedFromMissionControl)
-            .sink { [weak self] _ in
-                self?.updateCollectionBehavior()
-            }
-            .store(in: &observers)
-
-        NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification, object: self)
-            .sink { [weak self] _ in
-                self?.updateCollectionBehavior()
-            }
-            .store(in: &observers)
-
         NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: self)
             .sink { [weak self] _ in
                 self?.cleanupObservers()
             }
             .store(in: &observers)
-    }
-
-    private func updateCollectionBehavior() {
-        var newBehavior: NSWindow.CollectionBehavior = [
-            .fullScreenAuxiliary,
-            .stationary,
-            .canJoinAllSpaces,
-            .ignoresCycle
-        ]
-
-        let hasNotch = (self.screen?.safeAreaInsets.top ?? 0) > 0
-
-        if Defaults[.hideNonNotchedFromMissionControl] && !hasNotch {
-            newBehavior.insert(.transient)
-        }
-
-        collectionBehavior = newBehavior
     }
 
     private func updateSharingType() {

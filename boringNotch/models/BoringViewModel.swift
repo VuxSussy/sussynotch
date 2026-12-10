@@ -185,6 +185,12 @@ final class BoringViewModel: NSObject, ObservableObject {
         return true
     }
 
+    func refreshClosedNotchSize() {
+        let size = getClosedNotchSize(screenUUID: screenUUID)
+        if closedNotchSize != size { closedNotchSize = size }
+        if notchState == .closed && notchSize != size { notchSize = size }
+    }
+
     func close() {
         // Do not close while a share picker or sharing service is active
         if SharingStateManager.shared.preventNotchClose {
@@ -193,9 +199,8 @@ final class BoringViewModel: NSObject, ObservableObject {
         // The camera is on-demand: the notch closing always ends capture.
         // Intent clears too, so no recovery path can reopen it while closed.
         camera.stopSession()
-        self.notchSize = getClosedNotchSize(screenUUID: self.screenUUID)
-        self.closedNotchSize = self.notchSize
         self.notchState = .closed
+        refreshClosedNotchSize()
         self.isPopoverActive = false
         if self.coordinator.shouldShowSneakPeek(on: self.screenUUID) {
             self.coordinator.toggleSneakPeek(status: false, type: .music, targetScreenUUID: self.screenUUID)

@@ -17,10 +17,12 @@ struct NotchSettingsView: View {
     @Default(.nonNotchHeightMode) var nonNotchHeightMode
     @Default(.notchHeight) var notchHeight
     @Default(.notchHeightMode) var notchHeightMode
+    @Default(.closedNotchWidth) private var closedNotchWidth
     @Default(.enableGestures) var enableGestures
     @Default(.openNotchOnHover) var openNotchOnHover
     @Default(.enableOpeningAnimation) var enableOpeningAnimation
     @Default(.animationSpeedMultiplier) var animationSpeedMultiplier
+    @Default(.hideNonNotchedFromMissionControl) private var hidesExternalNotchInMissionControl
 
     var body: some View {
         Form {
@@ -41,6 +43,12 @@ struct NotchSettingsView: View {
 
     private var sizingSection: some View {
         Section {
+            Slider(value: $closedNotchWidth, in: 185...360, step: 1) {
+                Text("Closed notch width — \(closedNotchWidth, format: .number.precision(.fractionLength(0))) pt")
+            }
+            .onChange(of: closedNotchWidth) {
+                NotificationCenter.default.post(name: .notchHeightChanged, object: nil)
+            }
             Picker(
                 selection: $notchHeightMode,
                 label:
@@ -67,7 +75,7 @@ struct NotchSettingsView: View {
                     name: Notification.Name.notchHeightChanged, object: nil)
             }
             if notchHeightMode == .custom {
-                Slider(value: $notchHeight, in: 15...45, step: 1) {
+                Slider(value: $notchHeight, in: 15...80, step: 1) {
                     Text(
                         "Custom notch size - \(notchHeight, format: .number.precision(.fractionLength(0)))",
                         comment: "Slider label showing the custom notch height."
@@ -95,7 +103,7 @@ struct NotchSettingsView: View {
                     name: Notification.Name.notchHeightChanged, object: nil)
             }
             if nonNotchHeightMode == .custom {
-                // Custom binding to skip values 1-14 (jump from 0 to 10)
+                // Zero is supported; nonzero custom heights start at 15 pt.
                 let sliderValue = Binding<Double>(
                     get: {
                         nonNotchHeight == 0 ? 0 : nonNotchHeight - 14
@@ -110,7 +118,7 @@ struct NotchSettingsView: View {
                     }
                 )
 
-                Slider(value: sliderValue, in: 0...26, step: 1) {
+                Slider(value: sliderValue, in: 0...66, step: 1) {
                     Text(
                         "Custom notch size - \(nonNotchHeight, format: .number.precision(.fractionLength(0)))",
                         comment: "Slider label showing the custom notch height."
@@ -247,10 +255,26 @@ struct NotchSettingsView: View {
                 Text("Hide from screen recording")
             }
             Defaults.Toggle(key: .hideNonNotchedFromMissionControl) {
-                Text("Hide windows on non-notch displays from Mission Control")
+                Text("Hide notch on external displays in Mission Control")
+            }
+            if hidesExternalNotchInMissionControl {
+                MissionControlMotionSetting()
             }
         } header: {
             Text("Window")
+        }
+    }
+}
+
+private struct MissionControlMotionSetting: View {
+    @Default(.missionControlAnimationScale) private var durationScale
+
+    var body: some View {
+        Picker("Mission Control motion", selection: $durationScale) {
+            Text("Instant").tag(0.0)
+            Text("Faster").tag(0.7)
+            Text("Standard").tag(1.0)
+            Text("Slower").tag(1.4)
         }
     }
 }

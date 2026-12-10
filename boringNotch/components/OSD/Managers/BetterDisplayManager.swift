@@ -7,6 +7,7 @@
 
 import AppKit
 import CoreGraphics
+import Defaults
 
 @Observable
 final class BetterDisplayManager {
@@ -42,18 +43,11 @@ final class BetterDisplayManager {
 
     private let visibleDuration: TimeInterval = 1.2
     private var observers: [NSObjectProtocol] = []
+    private var isObserving = false
+    @MainActor private var sliderWrites: [String: Task<Void, Never>] = [:]
 
     private init() {
         checkBetterDisplayAvailability()
-
-        let terminationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.configureBetterDisplayIntegration(enabled: false)
-        }
-        observers.append(terminationObserver)
     }
 
     deinit { stopObserving() }
@@ -70,10 +64,20 @@ final class BetterDisplayManager {
         })
     }
 
+    func refreshAvailability() { checkBetterDisplayAvailability() }
+
+    func openBetterDisplay() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: betterDisplayBundleIdentifier) else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: .init()) { [weak self] _, _ in
+            Task { @MainActor in self?.checkBetterDisplayAvailability() }
+        }
+    }
+
     // MARK: - Notification Observing
 
     func startObserving() {
-        stopObserving()
+        guard !isObserving else { return }
+        isObserving = true
         checkBetterDisplayAvailability()
         configureBetterDisplayIntegration(enabled: true)
 
@@ -113,6 +117,8 @@ final class BetterDisplayManager {
     }
 
     func stopObserving() {
+        guard isObserving else { return }
+        isObserving = false
         configureBetterDisplayIntegration(enabled: false)
         guard !observers.isEmpty else { return }
         let distributed = DistributedNotificationCenter.default()
@@ -138,34 +144,32 @@ final class BetterDisplayManager {
         let targetType = ControlTarget(from: osd)
         guard let rawValue = osd.value else { return }
         let maxVal = osd.maxValue ?? 1.0
+        let targetScreenUUID = NSScreen.screens.first { $0.cgDisplayID.map(Int.init) == osd.displayID }?.displayUUID
 
         switch targetType {
         case .brightness:
-            let targetScreenUUID = NSScreen.screens.first { screen in
-                guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-                      let displayID = osd.displayID else { return false }
-                return CGDirectDisplayID(number.uint32Value) == CGDirectDisplayID(displayID)
-            }?.displayUUID
-
+            guard Defaults[.osdBrightnessSource] == .betterDisplay, rawValue.isFinite else { return }
             await MainActor.run {
                 brightnessValue = Float(rawValue)
                 lastChangeAt = Date()
                 NotchUIEventBus.events.send(.sneakPeek(
                     type: .brightness,
-                    value: CGFloat(rawValue / maxVal),
+                    value: CGFloat(maxVal.isFinite && maxVal > 0 ? min(1, max(0, rawValue / maxVal)) : 0),
                     targetScreenUUID: targetScreenUUID
                 ))
             }
 
         case .volume:
+            guard Defaults[.osdVolumeSource] == .betterDisplay else { return }
             let normalized = maxVal > 0 ? Float(rawValue / maxVal) : Float(rawValue)
             await MainActor.run {
-                NotchUIEventBus.events.send(.sneakPeek(type: .volume, value: CGFloat(normalized)))
+                NotchUIEventBus.events.send(.sneakPeek(type: .volume, value: CGFloat(normalized), targetScreenUUID: targetScreenUUID))
             }
 
         case .mute:
+            guard Defaults[.osdVolumeSource] == .betterDisplay else { return }
             await MainActor.run {
-                NotchUIEventBus.events.send(.sneakPeek(type: .volume, value: CGFloat(rawValue)))
+                NotchUIEventBus.events.send(.sneakPeek(type: .volume, value: CGFloat(rawValue), targetScreenUUID: targetScreenUUID))
             }
 
         case .other:
@@ -174,6 +178,72 @@ final class BetterDisplayManager {
     }
 
     // MARK: - Control Methods
+
+    @MainActor
+    func displayValue(_ control: BetterDisplayControl, displayID: CGDirectDisplayID, maximum: Bool = false) async -> Double? {
+        var parameters: [String: String?] = ["displayID": String(displayID)]
+        parameters.updateValue(nil, forKey: control.rawValue)
+        if maximum { parameters.updateValue(nil, forKey: "max") }
+        guard let response = await request(command: "get", parameters: parameters),
+              let value = response.payload.flatMap(Double.init), value.isFinite else { return nil }
+        return value
+    }
+
+    @MainActor
+    func setDisplayValue(_ value: Double, for control: BetterDisplayControl, displayID: CGDirectDisplayID) async -> Bool {
+        guard value.isFinite, value >= 0 else { return false }
+        let parameters = ["displayID": String(displayID), control.rawValue: String(value)]
+        return await request(command: "set", parameters: parameters)?.result == true
+    }
+
+    @MainActor
+    func setSlider(_ value: Double, for control: BetterDisplayControl, displayID: CGDirectDisplayID) {
+        let key = "\(displayID)-\(control.rawValue)"
+        sliderWrites[key]?.cancel()
+        sliderWrites[key] = Task {
+            try? await Task.sleep(for: .milliseconds(65))
+            guard !Task.isCancelled else { return }
+            sliderWrites[key] = nil
+            _ = await setDisplayValue(value, for: control, displayID: displayID)
+        }
+    }
+
+    private final class ResponseWaiter {
+        var token: NSObjectProtocol?
+        var continuation: CheckedContinuation<BetterDisplayNotificationResponseData?, Never>?
+
+        @MainActor
+        func finish(_ response: BetterDisplayNotificationResponseData?) {
+            if let token { DistributedNotificationCenter.default().removeObserver(token) }
+            token = nil
+            continuation?.resume(returning: response)
+            continuation = nil
+        }
+    }
+
+    @MainActor
+    private func request(command: String, parameters: [String: String?]) async -> BetterDisplayNotificationResponseData? {
+        checkBetterDisplayAvailability()
+        guard isBetterDisplayAvailable, !Task.isCancelled else { return nil }
+        let identifier = UUID().uuidString
+        return await withCheckedContinuation { continuation in
+            let waiter = ResponseWaiter()
+            waiter.continuation = continuation
+            waiter.token = DistributedNotificationCenter.default().addObserver(
+                forName: .init("com.betterdisplay.BetterDisplay.response"), object: nil, queue: .main
+            ) { notification in
+                guard let json = notification.object as? String,
+                      let response = try? JSONDecoder().decode(BetterDisplayNotificationResponseData.self, from: Data(json.utf8)),
+                      response.uuid == identifier else { return }
+                Task { @MainActor in waiter.finish(response.result == true ? response : nil) }
+            }
+            sendIntegrationRequest(commands: [command], parameters: parameters, identifier: identifier)
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                waiter.finish(nil)
+            }
+        }
+    }
 
     func adjustBrightness(by delta: Float) {
         guard isBetterDisplayAvailable else { return }
@@ -200,9 +270,9 @@ final class BetterDisplayManager {
         )
     }
 
-    private func sendIntegrationRequest(commands: [String], parameters: [String: String]) {
+    private func sendIntegrationRequest(commands: [String], parameters: [String: String?], identifier: String = UUID().uuidString) {
         let request = BetterDisplayNotificationRequestData(
-            uuid: UUID().uuidString,
+            uuid: identifier,
             commands: commands,
             parameters: parameters
         )

@@ -6,12 +6,10 @@
 //
 
 import Defaults
-import Sparkle
 import SwiftUI
 
 struct AboutView: View {
     @State private var showBuildNumber: Bool = false
-    let updaterController: SPUStandardUpdaterController
     @Environment(\.openWindow) var openWindow
 
     /// The exact version this build reports, in the format the bug report
@@ -28,7 +26,7 @@ struct AboutView: View {
     /// issue form query parameter API. Keys must match the form field ids;
     /// renaming the template or its version fields breaks shipped apps.
     private var bugReportURL: URL? {
-        var components = URLComponents(string: "https://github.com/TheBoredTeam/boring.notch/issues/new")
+        var components = URLComponents(string: "https://github.com/VuxSussy/sussynotch/issues/new")
         components?.queryItems = [
             URLQueryItem(name: "template", value: "1-bug-report-form.yml"),
             URLQueryItem(name: "version", value: reportVersion),
@@ -57,7 +55,7 @@ struct AboutView: View {
                             Text("(\(Bundle.main.buildVersionNumber ?? ""))")
                                 .foregroundStyle(.secondary)
                         }
-                        Text(Bundle.main.releaseVersionNumber ?? "unkown")
+                        Text(Bundle.main.releaseVersionNumber ?? "unknown")
                             .foregroundStyle(.secondary)
                     }
                     .onTapGesture {
@@ -68,8 +66,6 @@ struct AboutView: View {
                 } header: {
                     Text("Version info")
                 }
-
-                UpdaterSettingsView(updater: updaterController.updater)
 
                 HStack(spacing: 30) {
                     Spacer(minLength: 0)
@@ -88,7 +84,7 @@ struct AboutView: View {
                     }
                     .help("Open a bug report with your version filled in automatically")
                     Button {
-                        if let url = URL(string: "https://github.com/TheBoredTeam/boring.notch") {
+                        if let url = URL(string: "https://github.com/VuxSussy/sussynotch") {
                             NSWorkspace.shared.open(url)
                         }
                     } label: {
@@ -115,9 +111,6 @@ struct AboutView: View {
                     .padding(.horizontal, 10)
             }
             .frame(maxWidth: .infinity, alignment: .center)
-        }
-        .toolbar {
-            CheckForUpdatesView(updater: updaterController.updater)
         }
         .navigationTitle("About")
     }

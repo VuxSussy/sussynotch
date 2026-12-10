@@ -8,7 +8,6 @@
 import SwiftUI
 import AVFoundation
 import Defaults
-import Sparkle
 
 enum OnboardingStep {
     case welcome
@@ -18,7 +17,6 @@ enum OnboardingStep {
     case audioCapturePermission
     case accessibilityPermission
     case musicPermission
-    case softwareUpdatePermission
     case finished
 }
 
@@ -26,7 +24,6 @@ private let calendarService = CalendarService()
 
 struct OnboardingView: View {
     @State var step: OnboardingStep = .welcome
-    let updater: SPUUpdater?
     let onFinish: () -> Void
     let onOpenSettings: () -> Void
 
@@ -155,21 +152,6 @@ struct OnboardingView: View {
                 MusicControllerSelectionView(
                     onContinue: {
                         withAnimation(.easeInOut(duration: 0.6)) {
-                            if BoringViewCoordinator.shared.firstLaunch {
-                                step = .softwareUpdatePermission
-                            } else {
-                                step = .finished
-                            }
-                        }
-                    }
-                )
-                .transition(.opacity)
-
-            case .softwareUpdatePermission:
-                SoftwareUpdatePermissionView(
-                    updater: updater,
-                    onContinue: {
-                        withAnimation(.easeInOut(duration: 0.6)) {
                             BoringViewCoordinator.shared.firstLaunch = false
                             step = .finished
                         }
@@ -211,7 +193,6 @@ struct OnboardingView: View {
 }
 
 struct SoftwareUpdatePermissionView: View {
-    let updater: SPUUpdater?
     let onContinue: () -> Void
 
     @State private var automaticallyChecksForUpdates = true

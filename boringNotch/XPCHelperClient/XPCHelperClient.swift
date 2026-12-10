@@ -1,6 +1,7 @@
 import Foundation
 import Cocoa
 import AsyncXPCConnection
+import Defaults
 
 /// Why a helper call failed. Methods still degrade to false/nil for
 /// backward compatibility, but never silently: every transport failure —
@@ -138,7 +139,12 @@ final class XPCHelperClient: NSObject, ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { _ = await self?.isAccessibilityAuthorized() }
+            Task { @MainActor in
+                _ = await self?.isAccessibilityAuthorized()
+                if Defaults[.osdReplacement] {
+                    await MediaKeyInterceptor.shared.start()
+                }
+            }
         }
         // Initial probe so observers get the current state without waiting
         // for the first activation.
