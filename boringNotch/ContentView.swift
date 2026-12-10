@@ -242,9 +242,26 @@ struct ContentView: View {
 
     // If the closed notch height is 0 (any display/setting), display a 10pt nearly-invisible notch
     // instead of fully hiding it. This preserves layout while avoiding visual artifacts.
-    private var isNotchHeightZero: Bool { vm.effectiveClosedNotchHeight == 0 }
+    private var isNotchHeightZero: Bool { vm.effectiveClosedNotchHeight == 0 && !isShowingSystemOSD }
 
-    private var displayClosedNotchHeight: CGFloat { isNotchHeightZero ? 10 : vm.effectiveClosedNotchHeight }
+    private var displayClosedNotchHeight: CGFloat {
+        guard vm.effectiveClosedNotchHeight == 0 else { return vm.effectiveClosedNotchHeight }
+        return isShowingSystemOSD ? vm.closedNotchSize.height : 10
+    }
+
+    /// Volume/brightness feedback answers a key the user just pressed, and
+    /// the key never reaches macOS's own HUD — so it has to show even while
+    /// the notch is hidden for a fullscreen video or player.
+    private var isShowingSystemOSD: Bool {
+        guard vm.notchState == .closed,
+              coordinator.shouldShowSneakPeek(on: vm.screenUUID) else { return false }
+        switch coordinator.sneakPeekState(for: vm.screenUUID).type {
+        case .volume, .brightness, .backlight, .mic:
+            return true
+        case .music, .battery, .download:
+            return false
+        }
+    }
 
     var body: some View {
         @Bindable var dropInteraction = vm.dropInteraction
