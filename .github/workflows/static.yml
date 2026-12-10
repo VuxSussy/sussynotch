@@ -25,6 +25,8 @@ concurrency:
 jobs:
   # Single deploy job since we're just deploying
   deploy:
+    # The appcast is served from the upstream repository's Pages site; forks have no Pages site to deploy to.
+    if: github.repository == 'TheBoredTeam/boring.notch'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
