@@ -46,7 +46,41 @@ final class MediaKeyInterceptor {
     func ensureAccessibilityAuthorization(promptIfNeeded: Bool = false) async -> Bool {
         if AXIsProcessTrusted() { return true }
         guard promptIfNeeded else { return false }
-        return AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+
+        // Asking from this process does nothing: macOS suppresses the
+        // permission prompt for sandboxed apps, and never shows it again once
+        // the app has any entry in the list (a rebuilt, re-signed app keeps
+        // its stale entry). So ask from the unsandboxed helper — that at
+        // least adds the app to the list — and always take the user straight
+        // to the pane where the switch lives.
+        requestAccessibilityAuthorization()
+        await MainActor.run { Self.openAccessibilitySettings() }
+        watchForAuthorization()
+        return false
+    }
+
+    @MainActor
+    static func openAccessibilitySettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    @ObservationIgnored private var authorizationWatchTask: Task<Void, Never>?
+
+    /// Granting happens in System Settings, which sends this app nothing.
+    /// Poll for a while so the notch picks the permission up as soon as the
+    /// switch is flipped instead of waiting for the next app activation.
+    /// The check itself broadcasts the change, which starts the media-key tap
+    /// and the notification watcher.
+    private func watchForAuthorization() {
+        authorizationWatchTask?.cancel()
+        authorizationWatchTask = Task { @MainActor in
+            for _ in 0..<120 {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                if await XPCHelperClient.shared.isAccessibilityAuthorized() { return }
+            }
+        }
     }
 
     // MARK: - Event Tap
